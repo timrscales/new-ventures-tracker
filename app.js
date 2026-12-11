@@ -106,14 +106,14 @@ function gate(html) { $('app').hidden = true; const g = $('gate'); g.hidden = fa
 function loginScreen(msg) {
   gate(`<form class="box" id="loginF"><div class="brand" style="padding:0;margin-bottom:12px"><span class="mark" aria-hidden="true">NV</span><div><b>New Ventures</b><small>Course tracker</small></div></div>
   <h1 style="font-size:22px">Sign in</h1><p class="sub" style="margin-bottom:0">Use the email and temporary password your instructor sent you.</p>
-  <label for="le">Email</label><input id="le" type="email" autocomplete="username" required>
+  <label for="le">Email</label><input id="le" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
   <label for="lp">Password</label><input id="lp" type="password" autocomplete="current-password" required>
   ${msg ? `<div class="err">${esc(msg)}</div>` : ''}
   <button class="btn pri" style="width:100%;justify-content:center;margin-top:18px">Sign in</button>
   <p class="lock" style="margin-bottom:0">Forgot your password? Ask your instructor to reset it.</p></form>`);
   $('loginF').onsubmit = async ev => {
     ev.preventDefault();
-    const { error } = await sb.auth.signInWithPassword({ email: $('le').value.trim(), password: $('lp').value });
+    const { error } = await sb.auth.signInWithPassword({ email: (v => v.includes('@') ? v : v + '@example.com')($('le').value.trim().toLowerCase()), password: $('lp').value });
     if (error) return loginScreen(error.message === 'Invalid login credentials' ? 'That email and password don’t match.' : error.message);
     start();
   };
