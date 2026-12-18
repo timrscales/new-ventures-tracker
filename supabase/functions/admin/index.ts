@@ -106,6 +106,31 @@ Deno.serve(async (req) => {
     return json({ results });
   }
 
+  // Shared team logins: one login per team, username team-N (email team-n@example.com), named "Team N".
+  if (action === "create_team_logins") {
+    const count = Math.min(Math.max(parseInt(body.count) || 0, 1), 40);
+    const { data: teams } = await admin.from("teams").select("id,name").eq("cohort_id", cohort);
+    const teamId = new Map((teams ?? []).map((t: any) => [t.name.toLowerCase(), t.id]));
+    const results: any[] = [];
+    for (let i = 1; i <= count; i++) {
+      const name = `Team ${i}`, email = `team-${i}@example.com`;
+      let tid = teamId.get(name.toLowerCase());
+      if (!tid) {
+        const { data: t, error } = await admin.from("teams").insert({ cohort_id: cohort, name }).select("id").single();
+        if (error) { results.push({ username: `team-${i}`, status: "error", error: error.message }); continue; }
+        tid = t.id;
+      }
+      const { data: existing } = await admin.from("members").select("user_id").eq("cohort_id", cohort).ilike("email", email).maybeSingle();
+      if (existing) { results.push({ username: `team-${i}`, team: name, status: "exists" }); continue; }
+      const acct = await createAccount(email);
+      if ("error" in acct) { results.push({ username: `team-${i}`, status: "error", error: acct.error }); continue; }
+      const { error } = await admin.from("members").insert({ user_id: acct.id, cohort_id: cohort, team_id: tid, role: "student", email, name });
+      if (error) { await admin.auth.admin.deleteUser(acct.id); results.push({ username: `team-${i}`, status: "error", error: error.message }); continue; }
+      results.push({ username: `team-${i}`, team: name, status: "created", password: acct.password });
+    }
+    return json({ results });
+  }
+
   // Target must be in the caller's cohort.
   const target = clean(body.user_id);
   const { data: tm } = await admin.from("members").select("*").eq("user_id", target).maybeSingle();
