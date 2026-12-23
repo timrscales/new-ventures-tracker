@@ -1,6 +1,6 @@
 # New Ventures Tracker
 
-Tracker for startup teams doing customer discovery: weekly PULL journal, customer interview log, weekly tests with kill lines, and unit economics. Instructors see every team.
+Tracker for startup teams doing customer discovery: weekly PULL journal, customer interview log, weekly tests with success thresholds, and unit economics. Instructors see every team.
 
 - **Site:** static files (`index.html`, `style.css`, `app.js`) served by GitHub Pages.
 - **Data and logins:** Supabase project "New Ventures Tracker". Each student sees only their own team; instructors see every team in their program. This is enforced by row-level security in the database, not by the page code, so the key in `app.js` is safe to publish.
