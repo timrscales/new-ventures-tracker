@@ -13,7 +13,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const M = $('main');
 let toastT;
 function toast(msg, bad) { const t = $('toast'); t.textContent = msg; t.className = 'toast on' + (bad ? ' bad' : ''); clearTimeout(toastT); toastT = setTimeout(() => t.className = 'toast', bad ? 6000 : 2500); }
-const fail = (e, what) => { console.error(e); toast(`${what || 'Couldn’t save'}: ${e?.message || e}`, true); };
+const fail = (e, what) => { console.error(e); checkSession(); toast(`${what || 'Couldn’t save'}: ${e?.message || e}`, true); };
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
 // ---------- PULL vocabulary ----------
@@ -32,7 +32,7 @@ const KINDS = ['Landing page', 'Pre-sale', 'Pilot offer', 'Concierge run', 'Fake
 
 // ---------- state ----------
 const S = { me: null, cohort: null, teams: [], members: [], people: [], pull: [], ivs: [], tests: [], ue: [], viewTeam: null };
-let memEdit = null, memDel = null, pwEdit = null, pwMsg = '', lastSeen = null;
+let memEdit = null, memDel = null, pwEdit = null, pwMsg = '', lastSeen = null, teamPw = {}, pwDraft = {}, pwShown = new Set();
 let ivSel = null, exSel = null, tab = 'journal', rosterOut = null;
 const isIns = () => S.me?.role === 'instructor';
 const T = () => isIns() ? S.viewTeam : S.me.team_id;
@@ -212,6 +212,15 @@ function loginScreen(msg) {
     start();
   };
 }
+// If the team's password was changed, this device has been signed out: say so instead of showing save errors.
+async function checkSession() {
+  if (!S.me) return true;
+  const { error } = await sb.auth.getUser();
+  if (!error || !(error.status === 401 || error.status === 403)) return true;
+  S.me = null; await sb.auth.signOut({ scope: 'local' }); loginScreen('You’ve been signed out. Sign in with your team’s current password.');
+  return false;
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkSession(); });
 const uname = e => e.replace(/@example\.com$/, '');
 async function start() {
   const { data: { session } } = await sb.auth.getSession();
@@ -219,6 +228,7 @@ async function start() {
   try {
     S.me = await q(sb.from('members').select('*').eq('user_id', session.user.id).maybeSingle());
     if (!S.me) { await sb.auth.signOut(); return loginScreen('This login isn’t set up yet. Ask your instructor.'); }
+    if (!await checkSession()) return;
     S.cohort = await q(sb.from('cohorts').select('*').single());
     await loadAll();
   } catch (e) { return gate(`<div class="box"><h1 style="font-size:22px">Couldn’t load the tracker</h1><p class="err">${esc(e.message)}</p><button class="btn" onclick="location.reload()">Try again</button></div>`); }
@@ -226,7 +236,7 @@ async function start() {
   $('meName').textContent = uname(S.me.email);
   render();
 }
-$('signout').onclick = async () => { await sb.auth.signOut(); S.me = null; location.hash = ''; loginScreen(); };
+$('signout').onclick = async () => { await sb.auth.signOut(); S.me = null; teamPw = {}; pwDraft = {}; pwShown.clear(); rosterOut = null; pwMsg = ''; lastSeen = null; location.hash = ''; loginScreen(); };
 
 // ---------- navigation ----------
 const stuNav = [['home', 'Home'], ['pull', 'PULL Journal'], ['interviews', 'Interview Log'], ['experiments', 'Weekly tests'], ['math', 'Unit economics']];
@@ -254,7 +264,7 @@ function render() {
   after[v]?.(); window.scrollTo(0, 0);
 }
 function closeDetail() { ivSel = null; exSel = null; ivFull = null; exWork = null; newEx = null; }
-addEventListener('hashchange', () => { closeDetail(); memEdit = memDel = pwEdit = null; pwMsg = ''; if (S.me) render(); });
+addEventListener('hashchange', () => { closeDetail(); memEdit = memDel = pwEdit = null; pwMsg = ''; pwDraft = {}; pwShown.clear(); if (S.me) render(); });
 // Clicking the current page in the menu returns to its list from an open interview or test.
 $('nav').addEventListener('click', ev => { const a = ev.target.closest('a'); if (a && a.getAttribute('href') === location.hash && (ivSel !== null || exSel !== null)) { closeDetail(); render(); } });
 
@@ -389,6 +399,11 @@ setup() {
   const logins = S.members.filter(m => m.role === 'student').sort((a, b) => a.email.localeCompare(b.email, undefined, { numeric: true })), ins = S.members.filter(m => m.role === 'instructor');
   const seen = m => !lastSeen ? '…' : lastSeen[m.user_id] ? fmtD(new Date(lastSeen[m.user_id])) : 'Never';
   const pwCell = m => pwEdit === m.user_id ? `<div class="pwrow"><input id="pwNew" type="text" autocomplete="off" spellcheck="false" aria-label="New password for ${esc(uname(m.email))}" placeholder="New password"><button class="btn" data-pwgen="1">Generate</button><button class="btn pri" data-pwsave="${m.user_id}">Save</button><button class="back" data-pwcancel="1">Cancel</button></div><div id="pwerr"></div>` : `<button class="btn" data-pwset="${m.user_id}">Reset password</button>`;
+  // Team passwords can be looked up and edited; the instructor password can only be reset.
+  const teamPwCell = m => {
+    const id = m.user_id, cur = teamPw[id] ?? '', val = pwDraft[id] ?? cur, dirty = val !== cur, show = dirty || pwShown.has(id), n = esc(uname(m.email));
+    return `<div class="pwrow"><input type="text" class="mono ${show ? '' : 'masked'}" data-teampw="${id}" value="${esc(val)}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Password for ${n}" placeholder="${lastSeen ? 'Set a password' : ''}">${dirty ? `<button class="btn pri" data-tpsave="${id}">Save</button><button class="back" data-tpcancel="${id}">Cancel</button>` : cur ? `<button class="btn" data-tpshow="${id}" aria-label="${show ? 'Hide' : 'Show'} password for ${n}">${show ? 'Hide' : 'Show'}</button>` : `<button class="btn" data-tpgen="${id}" aria-label="Generate a password for ${n}">Generate</button>`}</div>`;
+  };
   return `<h1>Logins and weeks</h1><p class="sub">Settings for the whole program. Changes save as you make them.</p>
   <h2>Program dates</h2><div class="box"><p class="hint" style="margin:0">Weeks run ${dFirst()} to ${dLast()}. The weekly session is on the first day, and entries and test results are due on the last. To add a break or holiday, move the start of the week after it. Every later week shifts too.</p>
   <div class="grid" style="margin-bottom:14px"><div><label for="cdow">First day of the week</label><select id="cdow">${[1, 2, 3, 4, 5, 6, 0].map(n => `<option value="${n}" ${n === startD().getDay() ? 'selected' : ''}>${DAYS[n]}</option>`).join('')}</select></div><div><label for="cd1">Week 1 begins</label><input id="cd1" type="date" data-wkstart="1" value="${esc(c.start_date)}"></div></div>
@@ -396,11 +411,11 @@ setup() {
   <h2>Tracker weeks</h2><div class="box"><p class="hint" style="margin:0">Most programs start interviews and tests in Week 1. If yours opens with other work first, choose a later start.</p>
   <div class="grid"><div><label for="cs">Tracker starts in</label><select id="cs">${opt(1, 20, tStart())}</select></div><div><label for="ce">Tracker ends in</label><select id="ce">${opt(tStart(), 20, c.weeks)}</select></div><div><label for="ci">Interviews per week</label><input id="ci" type="number" min="0" max="50" value="${c.interviews_per_week}"></div></div>
   <p class="lock" style="margin:14px 0 0">Set the start before the program begins.</p></div>
-  <h2>Team logins</h2><p class="hint">Each team shares one username and password. You set the passwords here and give them to the teams yourself. Nothing is emailed.</p>
+  <h2>Team logins</h2><p class="hint">Each team shares one username and password. If a team forgets its password, look it up here. Changing it signs the team out everywhere.</p>
   ${pwMsg ? `<div class="okmsg" role="status">${pwMsg}</div>` : ''}
-  ${rosterOut ? `<div class="box" style="border-color:var(--navy)"><div class="row spread"><h3 style="margin:0">New logins</h3><div class="row"><button class="btn" data-copyroster="1">Copy all</button><button class="btn" data-dlroster="1">Download CSV</button></div></div><p class="hint" style="margin-top:8px">Passwords are shown only now.</p>
+  ${rosterOut ? `<div class="box" style="border-color:var(--navy)"><div class="row spread"><h3 style="margin:0">New logins</h3><div class="row"><button class="btn" data-copyroster="1">Copy all</button><button class="btn" data-dlroster="1">Download CSV</button></div></div>
    <table class="stack"><thead><tr><th>Username</th><th>Team</th><th>Result</th><th>Password</th></tr></thead><tbody>${rosterOut.map(r => `<tr><td>${esc(r.username)}</td><td>${esc(r.team)}</td><td>${r.status === 'created' ? '<span class="tag ok">Created</span>' : r.status === 'exists' ? '<span class="tag">Already exists</span>' : `<span class="tag bad">Error</span><div class="lock">${esc(r.error)}</div>`}</td><td class="mono">${esc(r.password || '')}</td></tr>`).join('')}</tbody></table></div>` : ''}
-  <table class="stack"><thead><tr><th>Team</th><th>Username</th><th>Password</th><th>Last sign-in</th><th></th></tr></thead><tbody>${logins.map(m => `<tr><td><b>${esc(S.teams.find(x => x.id === m.team_id)?.name || '—')}</b></td><td>${esc(uname(m.email))}</td><td>${pwCell(m)}</td><td>${seen(m)}</td><td class="n"><button class="btn ico" data-remove="${m.user_id}" title="Delete login ${esc(uname(m.email))}" aria-label="Delete login ${esc(uname(m.email))}">${IC.del}</button></td></tr>`).join('')}${ins.map(m => `<tr><td><b>Instructors</b></td><td>${esc(uname(m.email))}</td><td>${pwCell(m)}</td><td>${seen(m)}</td><td></td></tr>`).join('')}</tbody></table>
+  <table class="stack"><thead><tr><th>Team</th><th>Username</th><th>Password</th><th>Last sign-in</th><th></th></tr></thead><tbody>${logins.map(m => `<tr><td><b>${esc(S.teams.find(x => x.id === m.team_id)?.name || '—')}</b></td><td>${esc(uname(m.email))}</td><td>${teamPwCell(m)}</td><td>${seen(m)}</td><td class="n"><button class="btn ico" data-remove="${m.user_id}" title="Delete login ${esc(uname(m.email))}" aria-label="Delete login ${esc(uname(m.email))}">${IC.del}</button></td></tr>`).join('')}${ins.map(m => `<tr><td><b>Instructors</b></td><td>${esc(uname(m.email))}</td><td>${pwCell(m)}</td><td>${seen(m)}</td><td></td></tr>`).join('')}</tbody></table>
   <div class="row" style="margin-top:14px"><label for="tcount" style="margin:0">Number of teams</label><input id="tcount" type="number" min="1" max="40" value="${Math.max(logins.length, 1)}" style="width:6em"><button class="btn" data-mklogins="1">Create missing logins</button></div>`;
 },
 
@@ -488,8 +503,11 @@ const after = {
   pull: updStatus,
   async setup() {
     if (lastSeen) return;
-    try { lastSeen = Object.fromEntries((await admin({ action: 'last_sign_ins' })).logins.map(x => [x.user_id, x.last_sign_in_at])); } catch (e) { lastSeen = {}; return fail(e, 'Couldn’t load sign-in times'); }
-    if (view() === 'setup' && pwEdit === null) { const y = scrollY; render(); scrollTo(0, y); }
+    try {
+      const [seen, pw] = await Promise.all([admin({ action: 'last_sign_ins' }), q(sb.from('team_passwords').select('user_id,password'))]);
+      lastSeen = Object.fromEntries(seen.logins.map(x => [x.user_id, x.last_sign_in_at])); teamPw = Object.fromEntries(pw.map(x => [x.user_id, x.password]));
+    } catch (e) { return fail(e, 'Couldn’t load the logins'); }
+    if (view() === 'setup' && pwEdit === null && !Object.keys(pwDraft).length) { const y = scrollY; render(); scrollTo(0, y); }
   },
 };
 
@@ -498,6 +516,9 @@ async function admin(body) {
   if (error) throw new Error((await error.context?.json?.().catch(() => null))?.error || error.message);
   return data;
 }
+
+const keepScroll = () => { const y = scrollY; render(); scrollTo(0, y); };
+const newPassword = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789', p = [...crypto.getRandomValues(new Uint32Array(12))].map(x => a[x % a.length]).join(''); return `${p.slice(0, 4)}-${p.slice(4, 8)}-${p.slice(8)}`; };
 
 // ---------- program settings ----------
 async function saveCohort(patch) {
@@ -548,7 +569,7 @@ async function saveEx() {
 }
 // ---------- events ----------
 M.addEventListener('click', async ev => {
-  const t = ev.target.closest('[data-tab],[data-i],[data-e],[data-new],[data-back],[data-saveiv],[data-deliv],[data-saveex],[data-closeex],[data-submit],[data-revert],[data-ev],[data-team],[data-mklogins],[data-copyroster],[data-dlroster],[data-pwset],[data-pwsave],[data-pwcancel],[data-pwgen],[data-remove],[data-wkreset],[data-preset],[data-rmlogo],[data-rmimg],[data-goreport],[data-jump],[data-resetall],[data-memedit],[data-memdel],[data-memdelyes],[data-memnew],[data-memsave],[data-memcancel]');
+  const t = ev.target.closest('[data-tab],[data-i],[data-e],[data-new],[data-back],[data-saveiv],[data-deliv],[data-saveex],[data-closeex],[data-submit],[data-revert],[data-ev],[data-team],[data-mklogins],[data-copyroster],[data-dlroster],[data-pwset],[data-pwsave],[data-pwcancel],[data-pwgen],[data-tpshow],[data-tpgen],[data-tpsave],[data-tpcancel],[data-remove],[data-wkreset],[data-preset],[data-rmlogo],[data-rmimg],[data-goreport],[data-jump],[data-resetall],[data-memedit],[data-memdel],[data-memdelyes],[data-memnew],[data-memsave],[data-memcancel]');
   if (!t) return; const d = t.dataset;
   if (d.saveiv) return saveIv();
   if (d.deliv) { if (!confirm('Delete this interview?')) return; try { await q(sb.from('interviews').delete().eq('id', ivSel)); await reload('interviews'); ivSel = null; ivFull = null; render(); } catch (e) { fail(e); } return; }
@@ -579,7 +600,7 @@ M.addEventListener('click', async ev => {
   if (d.mklogins) {
     const count = +$('tcount').value || 0; if (count < 1) return toast('Enter how many teams', true);
     t.disabled = true; t.textContent = 'Creating…';
-    try { rosterOut = (await admin({ action: 'create_team_logins', count })).results; await Promise.all([reload('teams'), reload('members')]); render(); }
+    try { rosterOut = (await admin({ action: 'create_team_logins', count })).results; lastSeen = null; await Promise.all([reload('teams'), reload('members')]); render(); }
     catch (e) { fail(e, 'Logins not created'); t.disabled = false; t.textContent = 'Create missing logins'; } return;
   }
   if (d.copyroster || d.dlroster) {
@@ -590,7 +611,18 @@ M.addEventListener('click', async ev => {
   }
   if (d.pwset) { pwEdit = d.pwset; pwMsg = ''; const y = scrollY; render(); scrollTo(0, y); $('pwNew').focus(); return; }
   if (d.pwcancel) { pwEdit = null; const y = scrollY; render(); scrollTo(0, y); return; }
-  if (d.pwgen) { const a = 'abcdefghjkmnpqrstuvwxyz23456789', b = crypto.getRandomValues(new Uint32Array(12)), p = [...b].map(x => a[x % a.length]).join(''); $('pwNew').value = `${p.slice(0, 4)}-${p.slice(4, 8)}-${p.slice(8)}`; return; }
+  if (d.pwgen) { $('pwNew').value = newPassword(); return; }
+  if (d.tpshow) { pwShown.has(d.tpshow) ? pwShown.delete(d.tpshow) : pwShown.add(d.tpshow); return keepScroll(); }
+  if (d.tpgen) { pwDraft[d.tpgen] = newPassword(); return keepScroll(); }
+  if (d.tpcancel) { delete pwDraft[d.tpcancel]; return keepScroll(); }
+  if (d.tpsave) {
+    const id = d.tpsave, n = uname(S.members.find(x => x.user_id === id).email), p = pwDraft[id].trim();
+    if (p.length < 8) return toast('Use at least 8 characters', true);
+    if (!confirm(`Change the password for ${n}? The old one stops working and the team is signed out everywhere.`)) return;
+    t.disabled = true;
+    try { await admin({ action: 'set_password', user_id: id, password: p }); teamPw[id] = p; delete pwDraft[id]; pwShown.add(id); toast('Password saved'); keepScroll(); }
+    catch (e) { t.disabled = false; fail(e, 'Not saved'); } return;
+  }
   if (d.pwsave) {
     const m = S.members.find(x => x.user_id === d.pwsave), p = $('pwNew').value.trim();
     if (p.length < 8) { $('pwerr').innerHTML = '<div class="err">Use at least 8 characters.</div>'; return; }
@@ -682,6 +714,10 @@ M.addEventListener('input', ev => {
   if (d.ue) { ueCur[d.ue] = el.value === '' ? '' : +el.value; uePaint(); return; }
   const bk = { bname: 'name', bshort: 'short', btag: 'tag', bc1: 'c1', bc2: 'c2', brad: 'radius' }[el.id];
   if (bk) { BRAND[bk] = bk === 'radius' ? +el.value : el.value; if (bk === 'radius') $('bradv').textContent = el.value + 'px'; brandChanged(false); return; }
+  if (d.teampw) {
+    pwDraft[d.teampw] = el.value; if (el.value === (teamPw[d.teampw] ?? '')) delete pwDraft[d.teampw];
+    const at = el.selectionStart; keepScroll(); const n = document.querySelector(`[data-teampw="${d.teampw}"]`); n.focus({ preventScroll: true }); n.setSelectionRange(at, at); return;
+  }
   if (el.id === 'tn') { saveVenture(el.value); return; }
   if (el.classList.contains('blank')) { const k = d.k; editPull(k, el.textContent.replace(/\s+/g, ' ')); const { cur, prev } = curEntry(); el.classList.toggle('chg', !!prev && cur[k] !== prev[k]); helpFor(k); updStatus(); return; }
   if (el.id === 'xr' || el.id === 'xg') { const tw = testOf(pullWeek()); tw[el.id === 'xr' ? 'reached' : 'got'] = el.value === '' ? null : +el.value; saveTestDraft(); updStatus(); return; }

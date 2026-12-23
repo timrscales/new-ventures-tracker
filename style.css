@@ -170,3 +170,4 @@ input[type=range]{accent-color:var(--navy);padding:0;min-height:0}
 .pwrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.pwrow input{width:12em;flex:1 1 10em}
 .outs{display:grid;gap:14px}.outs .v{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
 .ue label:first-child{margin-top:0}
+.pwrow .mono{font-size:15px}.masked:not(:placeholder-shown){-webkit-text-security:disc}
