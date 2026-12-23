@@ -131,6 +131,15 @@ Deno.serve(async (req) => {
     return json({ results });
   }
 
+  if (action === "last_sign_ins") {
+    const { data: ms } = await admin.from("members").select("user_id").eq("cohort_id", cohort);
+    const logins = await Promise.all((ms ?? []).map(async ({ user_id }: any) => {
+      const { data } = await admin.auth.admin.getUserById(user_id);
+      return { user_id, last_sign_in_at: data?.user?.last_sign_in_at ?? null };
+    }));
+    return json({ logins });
+  }
+
   // Target must be in the caller's cohort.
   const target = clean(body.user_id);
   const { data: tm } = await admin.from("members").select("*").eq("user_id", target).maybeSingle();
@@ -142,6 +151,15 @@ Deno.serve(async (req) => {
     if (error) return json({ error: error.message }, 400);
     await admin.from("members").update({ must_change_password: true }).eq("user_id", target);
     return json({ email: tm.email, password });
+  }
+
+  if (action === "set_password") {
+    const password = clean(body.password);
+    if (password.length < 8) return json({ error: "Use at least 8 characters" }, 400);
+    const { error } = await admin.auth.admin.updateUserById(target, { password });
+    if (error) return json({ error: error.message }, 400);
+    await admin.from("members").update({ must_change_password: false }).eq("user_id", target);
+    return json({ ok: true });
   }
 
   if (action === "remove_member") {
