@@ -2,6 +2,7 @@
 // The publishable key below is meant to be public: what each person can read or write
 // is enforced by the database's row-level security, not by this code.
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm';
+import { WORDS } from './words.js';
 
 const SB_URL = 'https://xdnoztvepsgffykiqfgv.supabase.co';
 const SB_KEY = 'sb_publishable_hKEJ2uA9q2so9p0WlnPgBw_LuADsEwX';
@@ -519,7 +520,7 @@ async function admin(body) {
 }
 
 const keepScroll = () => { const y = scrollY; render(); scrollTo(0, y); };
-const newPassword = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789', p = [...crypto.getRandomValues(new Uint32Array(12))].map(x => a[x % a.length]).join(''); return `${p.slice(0, 4)}-${p.slice(4, 8)}-${p.slice(8)}`; };
+const newPassword = () => [...crypto.getRandomValues(new Uint32Array(3))].map(x => WORDS[x % WORDS.length]).join('-');
 
 // ---------- program settings ----------
 async function saveCohort(patch) {
