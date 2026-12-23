@@ -1,4 +1,4 @@
-// Instructor-only account management: load roster, reset passwords, remove members.
+// Instructor-only account management: load roster, set passwords, remove members.
 // Runs with the service role; every action checks the caller is an instructor first.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -126,6 +126,7 @@ Deno.serve(async (req) => {
       if ("error" in acct) { results.push({ username: `team-${i}`, status: "error", error: acct.error }); continue; }
       const { error } = await admin.from("members").insert({ user_id: acct.id, cohort_id: cohort, team_id: tid, role: "student", email, name });
       if (error) { await admin.auth.admin.deleteUser(acct.id); results.push({ username: `team-${i}`, status: "error", error: error.message }); continue; }
+      await admin.from("team_passwords").upsert({ user_id: acct.id, password: acct.password });
       results.push({ username: `team-${i}`, team: name, status: "created", password: acct.password });
     }
     return json({ results });
@@ -145,20 +146,18 @@ Deno.serve(async (req) => {
   const { data: tm } = await admin.from("members").select("*").eq("user_id", target).maybeSingle();
   if (!tm || tm.cohort_id !== cohort) return json({ error: "Not in your course" }, 404);
 
-  if (action === "reset_password") {
-    const password = tempPassword();
-    const { error } = await admin.auth.admin.updateUserById(target, { password });
-    if (error) return json({ error: error.message }, 400);
-    await admin.from("members").update({ must_change_password: true }).eq("user_id", target);
-    return json({ email: tm.email, password });
-  }
-
   if (action === "set_password") {
     const password = clean(body.password);
     if (password.length < 8) return json({ error: "Use at least 8 characters" }, 400);
     const { error } = await admin.auth.admin.updateUserById(target, { password });
     if (error) return json({ error: error.message }, 400);
     await admin.from("members").update({ must_change_password: false }).eq("user_id", target);
+    // Teams: keep a copy instructors can look up, and sign the team out. The instructor password is never kept.
+    if (tm.role === "student") {
+      const { error: pe } = await admin.from("team_passwords").upsert({ user_id: target, password, updated_at: new Date().toISOString() });
+      const { error: se } = await admin.rpc("end_sessions", { uid: target });
+      if (pe || se) return json({ error: `Password changed, but ${pe ? "it couldn't be stored for viewing" : "the team may still be signed in"}. Save it again.` }, 500);
+    }
     return json({ ok: true });
   }
 
