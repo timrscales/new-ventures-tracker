@@ -48,11 +48,16 @@ const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
 const IC = { edit: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>', del: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>' };
 const teamPeople = () => S.people.filter(p => p.team_id === T()).sort((a, b) => a.name.localeCompare(b.name));
 // Names already signed stay on the list even after that person leaves the team.
+const signList = sel => Array.isArray(sel) ? sel : String(sel || '').split(', ').filter(Boolean);
+// A one-person team signs automatically: this is that person's name, or '' when the team needs checkboxes.
+const soloSigner = (sel, dis) => { const on = signList(sel), ps = teamPeople(); return ps.length === 1 && on.every(n => n === ps[0].name) && (!dis || on.length) ? ps[0].name : ''; };
 const signBox = (name, sel, dis) => {
-  const on = Array.isArray(sel) ? sel : String(sel || '').split(', ').filter(Boolean), names = [...new Set([...teamPeople().map(m => m.name), ...on])];
+  const solo = soloSigner(sel, dis);
+  if (solo) return `<p style="margin:0">${esc(solo)}<input type="hidden" name="${name}" value="${esc(solo)}"></p>`;
+  const on = signList(sel), names = [...new Set([...teamPeople().map(m => m.name), ...on])];
   return names.length ? `<div class="sign" role="group">${names.map(n => `<label><input type="checkbox" name="${name}" value="${esc(n)}" ${on.includes(n) ? 'checked' : ''} ${dis ? 'disabled' : ''}> ${esc(n)}</label>`).join('')}</div>` : '<p class="lock" style="margin:0"><a href="#home">Add your team members on Home</a> first, then sign here.</p>';
 };
-const signed$ = name => [...document.querySelectorAll(`input[name=${name}]:checked`)].map(c => c.value);
+const signed$ = name => [...document.querySelectorAll(`input[name=${name}]:checked, input[name=${name}][type=hidden]`)].map(c => c.value);
 
 // ---------- calendar ----------
 // A program week opens on its session day (the weekday of start_date) and work is due the day before the next one.
@@ -346,7 +351,7 @@ pull() {
   ${lead}
   ${card('hyp', !w ? 'Your best guess today' : !hasNext ? 'Final hypothesis' : `${prev ? 'Revised hypothesis' : 'Hypothesis'} to test in Week ${w + 1}`, prev ? `Read it as one sentence. Click any highlighted part to edit it. It starts as your ${prevLbl} hypothesis.` : 'Click each blank to fill it in. Guidance appears below.', `<p class="sentence">We believe that ${bl('who', 0)} need to ${bl('project', 1)} because ${bl('unavoidable', 2)}. Their current options are ${bl('looking', 3)} but those options are lacking because ${bl('lacking', 4)}.</p><div class="help" id="bhelp" aria-live="polite"><span class="lock">${prev ? 'Click a highlighted part to see guidance for it.' : 'Click a blank to see what goes there.'}</span></div><p class="lock" id="chgsum" style="margin:10px 0 0"></p>`)}
   ${!hasNext ? '' : card('plan', w ? `Next week's plan` : `Plan for Week ${tStart()}`, `Who you'll interview and the test you'll propose. You'll set the test up after ${dFirst()}'s session.`, `<label for="ppl" style="margin-top:0">${w ? `Plan for Week ${w + 1}` : 'First interviews and test'}</label><p class="hint" id="hppl">Who do you plan to interview, and what do you plan to test? Why?</p><textarea id="ppl" data-pf="plan" aria-describedby="hppl" ${ro ? 'disabled' : ''}>${esc(c.plan)}</textarea><label for="pd">Other decisions</label><p class="hint" id="hpd">Team, process or scope choices that aren't part of the hypothesis.</p><textarea id="pd" data-pf="decisions" aria-describedby="hpd" ${ro ? 'disabled' : ''}>${esc(c.decisions)}</textarea>`)}
-  ${card('sign', 'Sign and submit', 'Check everyone who worked on this report. The team shares one login, so this is how instructors see who did what.', `${signBox('pby', c.signed_by, ro)}${sub ? `<p style="margin:16px 0 0"><span class="tag ok">Submitted ${fmtD(new Date(c.submitted_at))} · you can edit until ${dFirst()}’s session</span></p>` : ro ? '' : `<div style="margin-top:18px"><button class="btn pri" data-submit="1" style="width:100%;justify-content:center">Submit ${subLbl}</button><div id="suberr2"></div></div>`}`)}
+  ${card('sign', 'Sign and submit', soloSigner(c.signed_by, ro) ? (ro || sub ? '' : 'Submitting signs this report with your name.') : 'Check everyone who worked on this report. The team shares one login, so this is how instructors see who did what.', `${signBox('pby', c.signed_by, ro)}${sub ? `<p style="margin:16px 0 0"><span class="tag ok">Submitted ${fmtD(new Date(c.submitted_at))} · you can edit until ${dFirst()}’s session</span></p>` : ro ? '' : `<div style="margin-top:18px"><button class="btn pri" data-submit="1" style="width:100%;justify-content:center">Submit ${subLbl}</button><div id="suberr2"></div></div>`}`)}
   </div>
   <aside class="sticky" id="rail"><div class="box"><h3>Your report</h3><div id="railnav"></div>${sub || ro ? '' : `<div id="left" class="lock" style="margin:10px 0 0"></div><button class="btn pri" data-submit="1" style="width:100%;justify-content:center;margin-top:12px">Submit ${subLbl}</button><div id="suberr"></div>`}</div></aside></div>
   ${all.some(p => p.week < w) ? '<h2>Earlier weeks</h2>' : ''}${all.filter(p => p.week < w).reverse().map(p => `<details><summary><b>${p.week ? 'Week ' + p.week + ' entry' : 'Starting hypothesis'}</b><span class="row" style="gap:6px">${testOf(p.week) ? res(testOf(p.week)) : ''}<span class="tag">${p.submitted_at ? 'Submitted' : 'Not submitted'}</span></span></summary><div>${(e => e ? `<div class="box" style="margin:0 0 14px"><div class="row spread"><div><div class="k">Week ${e.week} test · ${e.method === 'iv' ? 'Interviews' : 'Practical'}</div><b>${esc(e.name)}</b></div>${res(e)}</div><p class="lock" style="margin:6px 0 0">Success threshold: ${e.pass} of ${e.n} (${esc(lc(e.action))}). <a href="#experiments" data-e="${e.id}">Open test</a></p>${e.surprise ? `<p style="margin:8px 0 0"><b>Results analysis:</b> ${esc(e.surprise)}</p>` : ''}</div>` : '')(testOf(p.week))}${pullDl(p)}${p.learned ? `<p><b>What we learned:</b> ${esc(p.learned)}</p>` : ''}${p.plan ? `<p><b>Plan for next week:</b> ${esc(p.plan)}</p>` : ''}${p.decisions ? `<p><b>Decisions:</b> ${esc(p.decisions)}</p>` : ''}${p.short_reason ? `<p><b>Short on interviews because:</b> ${esc(p.short_reason)}</p>` : ''}${p.signed_by?.length ? `<p class="lock">Written by ${esc(p.signed_by.join(', '))}</p>` : ''}</div></details>`).join('')}`;
@@ -453,7 +458,7 @@ function ivDetail() {
   return `<button class="back" data-back="iv">← All interviews</button><h1>${isNew ? 'Log a new interview' : esc(v.code)}</h1><p class="sub">${v.week ? `Week ${v.week} interview` : `Before Week ${tStart()}`}${isNew ? ' · will be saved as ' + nxt : ''}${lk ? ' · locked' : ''}</p>
   <div class="box quote"><div class="row spread"><div class="k">${hlabel}</div>${hasHyp(hyp) ? `<span class="lock">From your ${hyp.week ? `Week ${hyp.week} entry` : 'starting hypothesis'}</span>` : ''}</div>${hasHyp(hyp) ? pullSent(hyp) + (isNew ? '<p class="lock" style="margin-bottom:0">Saved with the interview. If the hypothesis changes later, this interview still shows this version.</p>' : '') : `<p style="margin:8px 0">Not written yet.${isNew ? ' <a href="#pull">Write your hypothesis</a>' : ''}</p>`}</div>
   <div class="grid"><div><label for="ivname">Interviewee name</label><input id="ivname" value="${esc(v.interviewee)}" ${dis}></div><div><label for="ivrole">Role/Company</label><input id="ivrole" value="${esc(v.interviewee_role)}" ${dis}></div><div><label for="ivdate">Date</label><input id="ivdate" type="date" value="${esc(v.held_on || '')}" ${dis}></div><div><label for="ivwhere">Where</label><input id="ivwhere" value="${esc(v.location)}" ${dis}></div><div><label for="ivmatch">Matches the target customer above?</label><select id="ivmatch" ${dis}><option value="" ${!v.target_match ? 'selected' : ''}>Choose…</option><option ${v.target_match === 'Yes' ? 'selected' : ''}>Yes</option><option ${v.target_match === 'No' ? 'selected' : ''}>No</option></select></div>${weeks.length > 1 ? `<div><label for="ivwk">Counts in</label><select id="ivwk" ${dis}>${weeks.map(i => `<option value="${i}" ${i === v.week ? 'selected' : ''}>${i ? 'Week ' + i : 'Before Week ' + tStart()}</option>`).join('')}</select></div>` : ''}</div>
-  <label>Conducted by</label><p class="hint">Check everyone who was on the interview. It doesn’t count toward the ${target()} until someone signs it.</p>${signBox('ivby', v.conducted_by, lk)}
+  <label>Conducted by</label>${soloSigner(v.conducted_by, lk) ? '' : `<p class="hint">Check everyone who was on the interview. It doesn’t count toward the ${target()} until someone signs it.</p>`}${signBox('ivby', v.conducted_by, lk)}
   ${tbox}
   <label for="ivtr">Transcript</label><p class="hint" id="hivtr">No transcript? Paste in your interview notes.</p><textarea id="ivtr" rows="6" placeholder="Paste transcript" ${dis}>${esc(v.transcript)}</textarea>
   <h2>PULL scorecard</h2><p class="hint">Mark all four. Confirmed and contradicted each need a quote from the transcript.</p><div class="box">${SCN.map((f, j) => `<div class="sc"><b>${f}</b><div><div class="seg">${[['c', 'Confirmed'], ['x', 'Contradicted'], ['n', "Didn't come up"]].map(([k, t]) => `<label><input type="radio" name="s${j}" value="${k}" ${v.scores[j] === k ? 'checked' : ''} ${dis}><span>${t}</span></label>`).join('')}</div><input id="q${j}" style="margin-top:8px" placeholder="Supporting quote" value="${esc(v.quotes[j])}" ${dis}></div></div>`).join('')}</div>
@@ -479,7 +484,7 @@ function exDetail() {
   const setup = `<div class="box"><div class="row spread"><h2 style="margin:0">Setup</h2><span class="lock">${editable ? '' : 'Locked'}</span></div>
   <label for="xName">Test name</label><input id="xName" ${dis} value="${esc(e.name)}">
   ${method}<label for="xPred">Prediction</label><p class="hint">What you expect to happen.</p><input id="xPred" ${dis} value="${esc(e.prediction)}">${kill}
-  <label>Set up by</label>${editable ? '<p class="hint">Check everyone who designed this test.</p>' : ''}${signBox('xby', e.set_up_by, !editable)}
+  <label>Set up by</label>${editable && !soloSigner(e.set_up_by) ? '<p class="hint">Check everyone who designed this test.</p>' : ''}${signBox('xby', e.set_up_by, !editable)}
   ${editable ? `<div id="xerr"></div><div class="row" style="margin-top:14px"><button class="btn pri" data-saveex="1">${isNew ? 'Save setup' : 'Save changes'}</button><span class="lock">${setupOpen(e) ? `You can edit this until ${dFirst()} ${fmtD(weekStart(e.week))}, 5pm. It locks then.` : 'This week is already under way, so the setup locks when you save.'}</span></div>` : ''}</div>`;
   const top = `<button class="back" data-back="ex">← All tests</button>`;
   if (isNew) return top + `<h1>Set up Week ${e.week} test</h1><p class="sub">Launch ${dFirst()}, ${fmtD(weekStart(e.week))}, after your session. It must end by ${dLast()}, ${fmtD(weekDue(e.week))}. Choose discovery interviews or a practical test.</p>` + setup;
@@ -654,9 +659,9 @@ function jstatus() {
     learned: String(c.learned).trim() ? ['ok', 'Done'] : ['', 'Not started'],
     hyp: K.some(k => !String(c[k] || '').trim()) ? (hasHyp(c) ? ['bad', 'Incomplete'] : ['', 'Not started']) : ch.length ? ['warn', ch.length + ' changed'] : ['ok', prev ? 'Unchanged' : 'Done'],
     plan: String(c.plan).trim() ? ['ok', 'Done'] : ['', 'Not started'],
-    sign: c.signed_by?.length ? ['ok', 'Done'] : ['', 'Not started'],
+    sign: !c.submitted_at && soloSigner(c.signed_by) ? ['', 'Not submitted'] : c.signed_by?.length ? ['ok', 'Done'] : ['', 'Not started'],
   };
-  return jsteps().map(x => ({ ...x, cls: st[x.id][0], label: st[x.id][1], done: x.id === 'hyp' ? !K.some(k => !String(c[k] || '').trim()) : x.id === 'results' ? !tw || st.results[0] === 'ok' : st[x.id][0] === 'ok' }));
+  return jsteps().map(x => ({ ...x, cls: st[x.id][0], label: st[x.id][1], done: x.id === 'hyp' ? !K.some(k => !String(c[k] || '').trim()) : x.id === 'results' ? !tw || st.results[0] === 'ok' : x.id === 'sign' ? !!(c.signed_by?.length || soloSigner(c.signed_by)) : st[x.id][0] === 'ok' }));
 }
 function updStatus() {
   if (!$('railnav')) return; const L = jstatus(), { cur, prev } = curEntry();
@@ -664,6 +669,7 @@ function updStatus() {
   $('railnav').innerHTML = L.map((x, i) => `<button class="navi" data-jump="sec-${x.id}"><span><span class="lock">${i + 1}</span>&nbsp; ${x.t}</span><span class="tag ${x.cls}">${x.label}</span></button>`).join('');
   const miss = L.filter(x => x.req && !x.done), lf = $('left');
   if (lf) lf.innerHTML = miss.length ? `Before you submit: ${miss.map(x => `<a href="#" data-jump="sec-${x.id}">${x.t.toLowerCase()}</a>`).join(' and ')}.` : `Ready to submit. You can still edit until ${dFirst()}’s session.`;
+  if (!miss.length) ['suberr', 'suberr2'].forEach(id => { if ($(id)) $(id).innerHTML = ''; });
   document.querySelectorAll('[data-submit]').forEach(x => x.classList.toggle('soft', miss.length > 0));
   const dn = L.filter(x => x.done).length, mb = $('mbar'); if (mb) mb.innerHTML = `<b>${dn} of ${L.length}</b> sections done<div class="meter" style="margin:6px 0 0"><i style="width:${dn / L.length * 100}%"></i></div>`;
   const ch = prev ? K.filter(k => cur[k] !== prev[k]) : [], cs = $('chgsum');
@@ -685,7 +691,7 @@ async function submitReport() {
   const w = pullWeek(), tw = testOf(w);
   if (!confirm(tw && !tw.closed_at ? 'Submit this report? It closes out the Week ' + w + ' test, and its result locks. You can keep editing the rest until ' + dFirst() + '’s session.' : `Submit this ${w ? 'report' : 'hypothesis'}? You can keep editing until ${dFirst()}’s session.`)) return;
   try {
-    { const e = curEntry(); if (e.draft) S.pull.push(e.cur); }
+    { const e = curEntry(), solo = soloSigner(e.cur.signed_by); if (solo) e.cur.signed_by = [solo]; if (e.draft) S.pull.push(e.cur); }
     await putPull(); const { cur } = curEntry();
     if (tw && !tw.closed_at) { const upd = { surprise: tw.surprise || '', closed_at: new Date().toISOString(), closed_by: cur.signed_by || [] }; if (tw.method === 'prac') { upd.reached = tw.reached; upd.got = tw.got; } await q(sb.from('tests').update(upd).eq('id', tw.id)); await reload('tests'); }
     const r = await q(sb.from('pull_entries').update({ submitted_at: new Date().toISOString() }).eq('team_id', T()).eq('week', w).select().single());
